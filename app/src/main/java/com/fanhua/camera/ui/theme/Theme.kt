@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.sp
  *  - 快门是白色实心圆 + 细白环；录制时半径收缩成红色方块；
  *  - 圆角极小（8dp 以内），不做 Material 3 的大圆角胶囊。
  */
+val FanhuaAccent = Color(0xFFF2C94C)
+
 object Leica {
     val Red = Color(0xFFE20612)
     val RedBright = Color(0xFFE11B1B)
@@ -52,14 +54,14 @@ val FanhuaInk = Leica.Ink
 val FanhuaSurface = Leica.Grey
 val FanhuaSurfaceHigh = Color(0xFF2B2B2B)
 val FanhuaSurfaceHighest = Color(0xFF3A3A3A)
-val FanhuaPrimary = Leica.Red
-val FanhuaPrimaryDeep = Leica.RedBright
-val FanhuaSecondary = Leica.Amber
+val FanhuaPrimary = FanhuaAccent
+val FanhuaPrimaryDeep = Color(0xFFD9A520)
+val FanhuaSecondary = FanhuaAccent
 val FanhuaTertiary = Leica.GreyLight
-val FanhuaGold = Leica.Amber
-val FanhuaGoldDeep = Leica.Amber
+val FanhuaGold = FanhuaAccent
+val FanhuaGoldDeep = Color(0xFFD9A520)
 val FanhuaRose = Leica.RedBright
-val FanhuaBlue = Leica.White
+val FanhuaBlue = FanhuaAccent
 val FanhuaText = Leica.Text
 val FanhuaTextDim = Leica.TextDim
 val FanhuaTextFaint = Leica.TextFaint
@@ -74,12 +76,12 @@ val HyperRadiusMedium = 6.dp
 val HyperRadiusSmall = 4.dp
 
 private val LeicaColorScheme = darkColorScheme(
-    primary = Leica.Red,
-    onPrimary = Leica.White,
-    primaryContainer = Leica.RedBright,
-    onPrimaryContainer = Leica.White,
-    secondary = Leica.Amber,
-    onSecondary = Leica.Ink,
+    primary = FanhuaAccent,
+    onPrimary = Color(0xFF141416),
+    primaryContainer = Color(0xFF3A2F14),
+    onPrimaryContainer = FanhuaAccent,
+    secondary = FanhuaAccent,
+    onSecondary = Color(0xFF141416),
     tertiary = Leica.GreyLight,
     onTertiary = Leica.Ink,
     background = Leica.Ink,
@@ -122,13 +124,13 @@ private val LeicaTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontSize = 18.sp,
         fontWeight = FontWeight.Normal,
-        letterSpacing = 1.5.sp
+        letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 15.sp,
         fontWeight = FontWeight.Normal,
-        letterSpacing = 1.5.sp
+        letterSpacing = 0.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -146,19 +148,19 @@ private val LeicaTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 2.sp
+        letterSpacing = 0.sp
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 1.8.sp
+        letterSpacing = 0.sp
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontSize = 10.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 1.5.sp
+        letterSpacing = 0.sp
     )
 )
 

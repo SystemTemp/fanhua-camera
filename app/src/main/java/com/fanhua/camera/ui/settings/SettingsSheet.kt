@@ -5,11 +5,15 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,17 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,15 +34,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.theme.Leica
+import com.haooz.softglass.shape.continuousBorder
+import com.haooz.softglass.shape.continuousClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fanhua.camera.R
 import com.fanhua.camera.camera.core.CameraController
@@ -83,10 +88,7 @@ import java.util.Locale
  * 设置页。分组顺序：
  * 界面语言 → 拍摄 → 影像 → AI 自动构图 → 设备能力 → LUT 滤镜 → 调试模式 → 关于 → 恢复默认设置。
  *
- * 视觉为 Google Material 3 设置页风格：
- * - 分组卡片（20dp 圆角、surfaceVariant 底、无描边）
- * - 组内分隔线 outlineVariant，组间留白 24dp
- * - Switch / Slider 用 Material 3 默认样式，强调色 primary
+ * 视觉为 HyperOS 液态玻璃：G2 连续圆角、深色半透明分组、暖琥珀金交互态。
  */
 @Composable
 fun SettingsSheet(
@@ -142,6 +144,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
@@ -177,14 +180,14 @@ fun SettingsSheet(
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Text(
                         text = stringResource(R.string.settings_photo_aspect),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyLarge
+                        color = Color.White,
+                        fontSize = 16.sp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = stringResource(R.string.settings_photo_aspect_desc),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
+                        color = Color.White.copy(alpha = 0.62f),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     AspectSegment(
@@ -203,9 +206,17 @@ fun SettingsSheet(
                 // 徕卡水印：三态可切换（关 / 白边画框 / 照片内叠加）
                 Text(
                     text = stringResource(R.string.settings_watermark),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White,
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.sp),
                     modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)
+                )
+                Text(
+                    text = "所有滤镜均可叠加品牌与拍摄参数水印",
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    letterSpacing = 0.sp,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
                 )
                 WatermarkMode.entries.forEach { mode ->
                     SelectableRow(
@@ -252,26 +263,21 @@ fun SettingsSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(R.string.settings_filter_intensity),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.sp),
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = "${(state.filterIntensity * 100).toInt()}%",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge
+                            color = FanhuaAccent,
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
                         )
                     }
-                    // Material 3 滑块：轨道 primary，滑块白色
-                    Slider(
+                    Spacer(modifier = Modifier.height(12.dp))
+                    GlassSlider(
                         value = state.filterIntensity,
                         onValueChange = controller::setFilterIntensity,
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
-                        )
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 GroupDivider()
@@ -323,8 +329,8 @@ fun SettingsSheet(
                 if (lutNames.isEmpty()) {
                     Text(
                         text = stringResource(R.string.lut_none),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.62f),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                     )
                 } else {
@@ -483,7 +489,7 @@ fun SettingsSheet(
                     controller.setHorizonEnabled(false)
                     controller.setSuperResEnabled(false)
                     controller.setAutoCompositionEnabled(false)
-                    controller.setPhotoAspect(PhotoAspect.FULL)
+                    controller.setPhotoAspect(PhotoAspect.RATIO_4_3)
                     controller.setMirrorSelfie(false)
                     controller.setSuperMoonMode(SuperMoonMode.AUTO)
                     controller.setWatermarkMode(WatermarkMode.FRAME)
@@ -517,7 +523,7 @@ fun SettingsSheet(
     )
 }
 
-/** 分组之间的留白：24dp，Material 3 推荐的组间距。 */
+/** 分组之间的留白。 */
 @Composable
 private fun SectionSpacer() {
     Spacer(modifier = Modifier.height(24.dp))
@@ -529,27 +535,27 @@ private fun HintText(text: String) {
     Spacer(modifier = Modifier.height(10.dp))
     Text(
         text = text,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
+        color = Color.White.copy(alpha = 0.62f),
+        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
         modifier = Modifier.padding(horizontal = 8.dp)
     )
 }
 
-/** 操作反馈文字：primary 色，替代原先的金色提示。 */
+/** 操作反馈文字：暖琥珀金强调色。 */
 @Composable
 private fun NoteText(text: String) {
     Spacer(modifier = Modifier.height(10.dp))
     Text(
         text = text,
-        color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.bodyMedium,
+        color = FanhuaAccent,
+        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
         modifier = Modifier.padding(horizontal = 8.dp)
     )
 }
 
 /**
- * 画幅横向分段控件：4 个胶囊，选中态 primary。
- * 用 Material 3 的「filled tonal」观感：选中 16% primary 底 + primary 文字。
+ * 画幅横向分段控件：4 个胶囊，选中态暖琥珀金描边与文字。
+ * 选中态使用半透明琥珀金玻璃。
  */
 @Composable
 private fun AspectSegment(
@@ -559,17 +565,21 @@ private fun AspectSegment(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PhotoAspect.entries.forEach { aspect ->
             val active = aspect == selected
-            val shape = CircleShape
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(shape)
+                    .continuousClip(22.dp)
                     .background(
                         if (active) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            FanhuaAccent.copy(alpha = 0.16f)
                         } else {
-                            MaterialTheme.colorScheme.surface
+                            Color.White.copy(alpha = 0.07f)
                         }
+                    )
+                    .continuousBorder(
+                        0.8.dp,
+                        if (active) FanhuaAccent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                        22.dp
                     )
                     .clickable(role = Role.RadioButton) { onSelect(aspect) }
                     .padding(vertical = 10.dp),
@@ -578,11 +588,11 @@ private fun AspectSegment(
                 Text(
                     text = stringResource(aspect.labelRes),
                     color = if (active) {
-                        MaterialTheme.colorScheme.primary
+                        FanhuaAccent
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        Color.White.copy(alpha = 0.62f)
                     },
-                    style = MaterialTheme.typography.labelLarge,
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium),
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
                 )
             }
@@ -591,25 +601,48 @@ private fun AspectSegment(
 }
 
 /**
- * 危险操作按钮：Material 3 OutlinedButton + error 色描边与文字。
+ * 危险操作按钮：红色细描边玻璃胶囊。
  */
 @Composable
-private fun DangerButton(
-    text: String,
-    onClick: () -> Unit
-) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-        colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = MaterialTheme.colorScheme.error
-        )
+private fun DangerButton(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(50.dp).continuousClip(25.dp)
+            .background(FanhuaAccent.copy(alpha = 0.10f))
+            .continuousBorder(0.8.dp, FanhuaAccent.copy(alpha = 0.65f), 25.dp)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelLarge)
+        Text(text, color = Leica.RedBright, fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    }
+}
+
+/** 精确拖动的玻璃轨道滑块，不引入 Material 控件。 */
+@Composable
+private fun GlassSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.height(34.dp)) {
+        val density = LocalDensity.current
+        val trackMaxW = maxWidth
+        val widthPx = with(density) { trackMaxW.toPx() }
+        val fraction = value.coerceIn(0f, 1f)
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier.matchParentSize().pointerInput(widthPx) {
+                detectTapGestures { onValueChange((it.x / widthPx).coerceIn(0f, 1f)) }
+            }.pointerInput(widthPx) {
+                detectDragGestures { change, _ ->
+                    change.consume()
+                    onValueChange((change.position.x / widthPx).coerceIn(0f, 1f))
+                }
+            },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(Modifier.fillMaxWidth().height(5.dp).continuousClip(3.dp).background(Color.White.copy(alpha = 0.13f)))
+            Box(Modifier.fillMaxWidth(fraction).height(5.dp).continuousClip(3.dp).background(Brush.horizontalGradient(listOf(FanhuaAccent.copy(alpha = 0.72f), FanhuaAccent))))
+            Box(
+                Modifier.padding(start = (trackMaxW - 18.dp) * fraction).size(18.dp).continuousClip(9.dp)
+                    .background(Color.White).continuousBorder(1.dp, Color.White.copy(alpha = 0.7f), 9.dp)
+            )
+        }
     }
 }
 
@@ -658,7 +691,7 @@ private fun uniqueLutFile(dir: File, name: String): File {
 }
 
 /**
- * LUT 行：选中态 primary，移除按钮用 error 色文字按钮（Material 3 TextButton）。
+ * LUT 行：选中态徕卡红，移除按钮为红色玻璃胶囊。
  */
 @Composable
 private fun LutRow(
@@ -672,7 +705,7 @@ private fun LutRow(
             .fillMaxWidth()
             .background(
                 if (selected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                    FanhuaAccent.copy(alpha = 0.10f)
                 } else {
                     Color.Transparent
                 }
@@ -684,29 +717,32 @@ private fun LutRow(
         Text(
             text = name,
             color = if (selected) {
-                MaterialTheme.colorScheme.primary
+                FanhuaAccent
             } else {
-                MaterialTheme.colorScheme.onSurface
+                Color.White
             },
-            style = MaterialTheme.typography.bodyLarge,
+            style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.sp),
             modifier = Modifier.weight(1f)
         )
         if (selected) {
             Icon(
                 imageVector = FanhuaIcons.Check,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = FanhuaAccent,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
         }
-        TextButton(onClick = onRemove) {
-            Text(
-                text = stringResource(R.string.lut_remove),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.labelMedium
-            )
-        }
+        Text(
+            text = stringResource(R.string.lut_remove),
+            color = Leica.RedBright,
+            fontSize = 12.sp,
+            letterSpacing = 0.sp,
+            modifier = Modifier.continuousClip(14.dp)
+                .background(FanhuaAccent.copy(alpha = 0.12f))
+                .clickable(role = Role.Button, onClick = onRemove)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        )
     }
 }
 
@@ -780,15 +816,15 @@ private fun CapabilityRows(capability: CapabilityReport) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(
                 text = stringResource(R.string.capability_notes),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium
+                color = Color.White.copy(alpha = 0.62f),
+                style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, letterSpacing = 0.sp)
             )
             capability.notes.forEach { note ->
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = note,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium
+                    color = Leica.RedBright,
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
                 )
             }
         }

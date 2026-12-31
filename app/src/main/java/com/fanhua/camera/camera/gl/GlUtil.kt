@@ -178,6 +178,7 @@ object GlUtil {
     fun createTexture(): Int {
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0])
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
@@ -189,6 +190,7 @@ object GlUtil {
 
     fun createTextureFromBitmap(bitmap: Bitmap): Int {
         val texture = createTexture()
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
@@ -289,6 +291,7 @@ object GlUtil {
         bytes.rewind()
 
         val texture = createTexture()
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
@@ -341,6 +344,9 @@ object GlUtil {
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, previous, 0)
         framebuffer.width = width
         framebuffer.height = height
+        // 显式切回 0 号纹理单元：前面的 pass 可能把活动单元留在 GL_TEXTURE1（LUT/bloom），
+        // 否则这里的绑定/解绑会落到 1 号单元上，污染后续 pass 的纹理绑定。
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, framebuffer.textureId)
         GLES20.glTexImage2D(
             GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,

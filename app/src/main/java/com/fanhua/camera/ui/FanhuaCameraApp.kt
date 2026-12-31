@@ -2,6 +2,7 @@ package com.fanhua.camera.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -23,15 +24,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -63,11 +71,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fanhua.camera.R
 import com.fanhua.camera.camera.core.CameraController
+import com.fanhua.camera.data.SettingsRepository
+import com.fanhua.camera.data.LocaleManager
 import com.fanhua.camera.camera.core.CameraUiState
 import com.fanhua.camera.camera.core.CapabilityProbe
 import com.fanhua.camera.camera.core.CaptureMode
 import com.fanhua.camera.camera.core.SuperMoonMode
 import com.fanhua.camera.camera.core.FlashMode
+import com.fanhua.camera.camera.core.WatermarkMode
 import com.fanhua.camera.camera.core.PhotoAspect
 import com.fanhua.camera.ui.camera.BottomControls
 import com.fanhua.camera.ui.camera.CompositionGuideOverlay
@@ -77,10 +88,12 @@ import com.fanhua.camera.ui.camera.Viewfinder
 import com.fanhua.camera.ui.common.FanhuaButton
 import com.fanhua.camera.ui.common.FanhuaButtonStyle
 import com.fanhua.camera.ui.common.FanhuaIcons
-import com.fanhua.camera.ui.common.FrostedPanel
 import com.fanhua.camera.ui.common.GlassIconButton
-import com.fanhua.camera.ui.common.GlassSurface
 import com.fanhua.camera.ui.gallery.GallerySheet
+import com.fanhua.camera.ui.hero.HeroPage
+import com.fanhua.camera.ui.navigation.HyperOsPageTransition
+import com.fanhua.camera.ui.onboarding.LightFieldPage
+import com.fanhua.camera.ui.onboarding.OnboardingFlow
 import com.fanhua.camera.ui.settings.BugReportSheet
 import com.fanhua.camera.ui.settings.SettingsSheet
 import com.fanhua.camera.ui.settings.UpdateController
@@ -93,6 +106,15 @@ import com.fanhua.camera.ui.theme.FanhuaStroke
 import com.fanhua.camera.ui.theme.FanhuaText
 import com.fanhua.camera.ui.theme.FanhuaTextDim
 import com.fanhua.camera.ui.theme.Leica
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.liquid.liquidSurface
+import com.fanhua.camera.ui.liquid.LiquidGlassIconButton
+import com.fanhua.camera.ui.liquid.LocalGlassBackdrop
+import com.fanhua.camera.ui.liquid.rememberAmbientGlassBackdrop
+import com.fanhua.camera.ui.liquid.rememberViewfinderGlassBackdrop
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -103,9 +125,89 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
 import com.fanhua.camera.ui.common.IndeterminateWaveBar
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
+private enum class AppPage { LIGHT_FIELD, ONBOARDING, HERO, CAMERA }
+
+/**
+ * 应用根：
+ * - 首次启动：Pexiov 风格暖光开场（点击玻璃圆钮展开语言选择）→ 后续引导 → Hero 首页 ↔ 相机页；
+ * - 已完成引导：开启「启动时播放」时先播暖光开场（点圆钮直接进 Hero，不进引导），否则直接 Hero 首页。
+ * Hero ↔ 相机使用澎湃 OS（HyperOS）风格翻页切换；未进入相机页时不触发相机初始化与权限请求。
+ */
 @Composable
 fun FanhuaCameraApp(controller: CameraController) {
+    val context = LocalContext.current
+    val repository = remember { SettingsRepository(context) }
+    var initialSettings by remember { mutableStateOf<com.fanhua.camera.data.AppSettings?>(null) }
+    // null = 还在读取引导/启动页设置，先显示纯黑避免闪屏
+    var initialPage by remember { mutableStateOf<AppPage?>(null) }
+    LaunchedEffect(Unit) {
+        val s = repository.settings.first()
+        initialSettings = s
+        initialPage = when {
+            !s.onboardingCompleted && s.onboardingStarted -> AppPage.ONBOARDING
+            !s.onboardingCompleted -> AppPage.LIGHT_FIELD
+            s.splashEnabled -> AppPage.LIGHT_FIELD
+            else -> AppPage.HERO
+        }
+    }
+    val page = initialPage ?: return Box(modifier = Modifier.fillMaxSize().background(FanhuaInk))
+
+    var current by rememberSaveable(page) { mutableStateOf(page) }
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = current == AppPage.CAMERA) {
+        current = AppPage.HERO
+    }
+    BackHandler(enabled = current == AppPage.ONBOARDING) {
+        // 引导中返回：退回启动页
+        current = AppPage.LIGHT_FIELD
+    }
+
+    HyperOsPageTransition(
+        targetState = current,
+        modifier = Modifier.fillMaxSize(),
+        direction = { from, to -> if (to.ordinal > from.ordinal) 1 else -1 }
+    ) { target ->
+        when (target) {
+            AppPage.LIGHT_FIELD -> LightFieldPage(
+            expandOnTap = initialSettings?.onboardingCompleted == false,
+            onNext = {
+                val firstRun = initialSettings?.onboardingCompleted == false
+                scope.launch {
+                    repository.setOnboardingStarted(true)
+                    if (firstRun) repository.setOnboardingInitialStep(0)
+                }
+                current = if (firstRun) AppPage.ONBOARDING else AppPage.HERO
+            },
+            onLanguageSelected = { tag ->
+                // 先落盘引导进度，再切语言；切语言会重建 Activity，重建后直接进入引导第 2 步
+                scope.launch {
+                    repository.setOnboardingInitialStep(1)
+                    repository.setOnboardingStarted(true)
+                    LocaleManager.apply(context, tag)
+                    current = AppPage.ONBOARDING
+                }
+            },
+            onBackToHost = if (initialSettings?.onboardingCompleted == true) {
+                { current = AppPage.HERO }
+            } else null
+        )
+            AppPage.ONBOARDING -> OnboardingFlow(
+                controller = controller,
+                repository = repository,
+                onDone = { current = AppPage.HERO },
+                initialStep = initialSettings?.onboardingInitialStep ?: 0
+            )
+            AppPage.HERO -> HeroPage(onEnter = { current = AppPage.CAMERA })
+            AppPage.CAMERA -> CameraScreen(controller, onBack = { current = AppPage.HERO })
+        }
+    }
+}
+
+@Composable
+private fun CameraScreen(controller: CameraController, onBack: (() -> Unit)? = null) {
     val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // 界面锁定竖屏：布局永远用竖排结构，不再读系统横竖屏配置。
@@ -153,145 +255,215 @@ fun FanhuaCameraApp(controller: CameraController) {
         updateController.check(silent = true)
     }
 
-    // 徕卡一瞬布局：预览铺满全屏，控件浮在预览之上（逆向自 res/layout/f6x.xml）。
-    // 拍摄中（busy）：顶栏、底栏、水印标识全部让位，画面上只留倒计时/闪光，
-    // 保存完成自动恢复——「拍摄直接什么都不要动」。
-    // 控件不带任何底色/压暗层，不遮画面；文字可读性靠描边阴影保证。
+    // 非全屏独立取景框布局（绝不遮挡取景框）：
+    // 顶栏、参数信息条、状态提示、底部控制台全部放在取景框外的深色背景上；
+    // 中间是一块按当前画幅比例居中的独立取景框，框内只有画面与构图辅助线。
+    // 同时提供 ViewfinderGlassBackdrop，让框外液态玻璃能折射取景画面边缘色彩。
+    val previewRectState = remember { mutableStateOf(Rect.Zero) }
+    val vfBackdrop = rememberViewfinderGlassBackdrop(previewRectState)
     val captureQuiet = state.busy || state.countdownRemaining > 0
-    Box(modifier = Modifier.fillMaxSize().background(FanhuaInk)) {
-            // 顶栏：透明浮层，无玻璃底
-            AnimatedVisibility(
-                visible = controlsVisible && !captureQuiet,
-                enter = fadeIn(animationSpec = tween(180)),
-                exit = fadeOut(animationSpec = tween(160)),
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+    CompositionLocalProvider(LocalGlassBackdrop provides vfBackdrop) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF07080A))) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
-                TopBar(
-                    state = state,
-                    deviceAngle = deviceAngle,
-                    onFlashToggle = {
-                        if (state.frontCamera) {
-                            controller.setTorchEnabled(!state.torchEnabled)
-                        } else {
-                            val next = when (state.flashMode) {
-                                FlashMode.AUTO -> FlashMode.ON
-                                FlashMode.ON -> FlashMode.OFF
-                                FlashMode.OFF -> FlashMode.AUTO
+                // 顶部独立工具栏 + 取景框外信息条（都在深色背景上，不占取景画面）
+                AnimatedVisibility(
+                    visible = controlsVisible && !captureQuiet,
+                    enter = fadeIn(animationSpec = tween(180)),
+                    exit = fadeOut(animationSpec = tween(160)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TopBar(
+                            state = state,
+                            deviceAngle = deviceAngle,
+                            onFlashToggle = {
+                                if (state.frontCamera) {
+                                    controller.setTorchEnabled(!state.torchEnabled)
+                                } else {
+                                    val next = when (state.flashMode) {
+                                        FlashMode.AUTO -> FlashMode.ON
+                                        FlashMode.ON -> FlashMode.OFF
+                                        FlashMode.OFF -> FlashMode.AUTO
+                                    }
+                                    controller.setFlashMode(next)
+                                }
+                            },
+                            onTorchToggle = { controller.setTorchEnabled(!state.torchEnabled) },
+                            onAspectToggle = {
+                                val next = when (state.photoAspect) {
+                                    PhotoAspect.RATIO_4_3 -> PhotoAspect.RATIO_16_9
+                                    PhotoAspect.RATIO_16_9 -> PhotoAspect.RATIO_1_1
+                                    PhotoAspect.RATIO_1_1 -> PhotoAspect.FULL
+                                    PhotoAspect.FULL -> PhotoAspect.RATIO_4_3
+                                }
+                                controller.setPhotoAspect(next)
+                            },
+                            onAutoCompositionToggle = { controller.applyAutoComposition() },
+                            onSuperResToggle = { controller.setSuperResEnabled(!state.superResEnabled) },
+                            onSettings = { showSettings = true },
+                            onHideControls = { controlsVisible = false },
+                            onBack = onBack,
+                            onGridToggle = { controller.setGridEnabled(!state.gridEnabled) }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp)
+                                .padding(bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(state.photoAspect.labelRes) + "  ·  " + stringResource(state.preset.labelRes),
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            if (state.moonDetected && state.superMoonMode == SuperMoonMode.AUTO) {
+                                Text(
+                                    text = stringResource(R.string.supermoon_badge),
+                                    color = FanhuaAccent,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(end = 10.dp)
+                                )
                             }
-                            controller.setFlashMode(next)
+                            if (state.recording) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp)) {
+                                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Leica.RedBright))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(text = "REC", color = Leica.RedBright, fontSize = 11.sp)
+                                }
+                            }
+                            if (state.watermarkMode != WatermarkMode.OFF) {
+                                Text(
+                                    text = if (state.watermarkMode == WatermarkMode.FRAME) stringResource(R.string.watermark_frame) else stringResource(R.string.watermark_embedded),
+                                    color = FanhuaAccent.copy(alpha = 0.9f),
+                                    fontSize = 10.sp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            if (state.timerSeconds > 0) {
+                                Text(
+                                    text = "${state.timerSeconds}s",
+                                    color = FanhuaAccent,
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
-                    },
-                    onTorchToggle = { controller.setTorchEnabled(!state.torchEnabled) },
-                    onAspectToggle = {
-                        // 默认 4:3；循环 4:3 → 16:9 → 1:1 → 全画幅 → 4:3
-                        val next = when (state.photoAspect) {
-                            PhotoAspect.RATIO_4_3 -> PhotoAspect.RATIO_16_9
-                            PhotoAspect.RATIO_16_9 -> PhotoAspect.RATIO_1_1
-                            PhotoAspect.RATIO_1_1 -> PhotoAspect.FULL
-                            PhotoAspect.FULL -> PhotoAspect.RATIO_4_3
-                        }
-                        controller.setPhotoAspect(next)
-                    },
-                    onAutoCompositionToggle = { controller.applyAutoComposition() },
-                    onSuperResToggle = { controller.setSuperResEnabled(!state.superResEnabled) },
-                    onSettings = { showSettings = true },
-                    onHideControls = { controlsVisible = false }
-                )
+                    }
+                }
+
+                // 独立取景框：竖屏宽/高比 = 1 / PhotoAspect.ratio（FULL 铺满可用区域，不裁切）
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val portraitRatio = if (state.photoAspect.isFull) {
+                        maxWidth.value / maxHeight.value
+                    } else {
+                        1f / state.photoAspect.ratio
+                    }
+                    val targetW = minOf(maxWidth - 16.dp, maxHeight * portraitRatio)
+                    val targetH = targetW / portraitRatio
+                    val animW by animateDpAsState(
+                        targetValue = targetW,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
+                        label = "finderWidth"
+                    )
+                    val animH by animateDpAsState(
+                        targetValue = targetH,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
+                        label = "finderHeight"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(animW, animH)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                    ) {
+                        Viewfinder(
+                            controller = controller,
+                            state = state,
+                            modifier = Modifier.fillMaxSize(),
+                            glassBackdrop = vfBackdrop,
+                            onPreviewRectChanged = { rect -> previewRectState.value = rect }
+                        )
+                        CompositionGuideOverlay(
+                            guideId = state.compositionGuideId,
+                            alpha = state.compositionGuideAlpha,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                // 取景框下方的独立状态提示槽（黑底区域，永远不压取景框）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .padding(bottom = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    StatusOverlay(
+                        messageRes = state.statusMessage?.resId,
+                        isError = state.statusMessage?.isError == true
+                    )
+                }
+
+                // 底部控制区：独立深色区域，不遮挡取景框
+                AnimatedVisibility(
+                    visible = controlsVisible && !captureQuiet,
+                    enter = fadeIn(animationSpec = tween(180)),
+                    exit = fadeOut(animationSpec = tween(160)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    BottomControls(
+                        controller = controller,
+                        state = state,
+                        deviceAngle = deviceAngle,
+                        onOpenGallery = { showGallery = true },
+                        onOpenSettings = { showSettings = true }
+                    )
+                }
+
+                // 隐藏控件后只在取景框下方保留一条黑底恢复栏，取景画面依然 0 遮挡
+                if (!controlsVisible && !captureQuiet) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        LiquidGlassIconButton(
+                            icon = FanhuaIcons.Visibility,
+                            contentDescription = stringResource(R.string.show_controls),
+                            onClick = { controlsVisible = true },
+                            backdrop = vfBackdrop,
+                            buttonSize = 42.dp,
+                            iconSize = 19.dp
+                        )
+                    }
+                }
             }
-
-            // 预览铺满全屏，与徕卡一致
-            LeicaViewfinderFrame(
-                controller = controller,
-                state = state
-            )
-
-            // 智能构图参考图：半透明叠在预览之上（与参考包一致，不参与裁切）
-            CompositionGuideOverlay(
-                guideId = state.compositionGuideId,
+        // 构图模板选择面板：从底部弹出，盖住底部控制区
+        AnimatedVisibility(
+            visible = state.compositionPickerVisible,
+            enter = fadeIn(animationSpec = tween(160)),
+            exit = fadeOut(animationSpec = tween(140)),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
+        ) {
+            CompositionGuidePicker(
+                selectedId = state.compositionGuideId,
+                autoCompositionEnabled = state.autoCompositionEnabled,
                 alpha = state.compositionGuideAlpha,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // 构图模板选择面板：从底部弹出，盖住控制区
-            AnimatedVisibility(
-                visible = state.compositionPickerVisible,
-                enter = fadeIn(animationSpec = tween(160)),
-                exit = fadeOut(animationSpec = tween(140)),
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) {
-                CompositionGuidePicker(
-                    selectedId = state.compositionGuideId,
-                    autoCompositionEnabled = state.autoCompositionEnabled,
-                    alpha = state.compositionGuideAlpha,
-                    onSelect = controller::setCompositionGuide,
-                    onAlphaChange = controller::setCompositionGuideAlpha,
-                    onClose = { controller.setCompositionPickerVisible(false) },
-                    onAutoComposition = { controller.applyAutoComposition() }
-                )
-            }
-
-            // 底部控制区：透明浮层，无玻璃底，不遮画面
-            AnimatedVisibility(
-                visible = controlsVisible && !captureQuiet,
-                enter = fadeIn(animationSpec = tween(180)),
-                exit = fadeOut(animationSpec = tween(160)),
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            ) {
-                BottomControls(
-                    controller = controller,
-                    state = state,
-                    deviceAngle = deviceAngle,
-                    onOpenGallery = { showGallery = true },
-                    onOpenSettings = { showSettings = true }
-                )
-            }
-
-        StatusOverlay(
-            messageRes = state.statusMessage?.resId,
-            isError = state.statusMessage?.isError == true,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 96.dp)
-        )
-
-        // 实时水印标识：徕卡红圆标 + FANHUA 字标 + 当前滤镜名。
-        // 界面锁定竖屏：圆标与文字位置固定在左上，横握手机时
-        // 文字条按物理朝向旋转（deviceAngle 90 → -90°，270 → +90°），
-        // 保证握持者读到的字永远是正的。拍摄中隐藏。
-        if (!captureQuiet) {
-            LeicaBadge(
-                filterName = stringResource(state.preset.labelRes),
-                textRotation = when (deviceAngle) {
-                    90 -> -90f
-                    270 -> 90f
-                    180 -> 180f
-                    else -> 0f
-                },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(start = 18.dp, top = 64.dp)
-            )
-        }
-
-        // 超级月亮：识别到月亮且模式为自动时点亮
-        if (state.moonDetected && state.superMoonMode == SuperMoonMode.AUTO) {
-            MoonBadge(
-                confidence = state.moonConfidence,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 132.dp)
-            )
-        }
-
-        if (state.recording) {
-            RecordingBadge(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 80.dp)
+                onSelect = controller::setCompositionGuide,
+                onAlphaChange = controller::setCompositionGuideAlpha,
+                onClose = { controller.setCompositionPickerVisible(false) },
+                onAutoComposition = { controller.applyAutoComposition() }
             )
         }
 
@@ -314,23 +486,6 @@ fun FanhuaCameraApp(controller: CameraController) {
             modifier = Modifier.fillMaxSize()
         )
 
-        if (!controlsVisible && !captureQuiet) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(24.dp)
-            ) {
-                GlassIconButton(
-                    icon = FanhuaIcons.Visibility,
-                    contentDescription = stringResource(R.string.show_controls),
-                    onClick = { controlsVisible = true },
-                    buttonSize = 48.dp,
-                    iconSize = 21.dp
-                )
-            }
-        }
-
         if (!state.permissionGranted) {
             PermissionGate(
                 onRequest = {
@@ -340,6 +495,7 @@ fun FanhuaCameraApp(controller: CameraController) {
                 }
             )
         }
+    }
     }
 
     SettingsSheet(
@@ -367,35 +523,6 @@ fun FanhuaCameraApp(controller: CameraController) {
         onInstall = updateController::install,
         onDismiss = updateController::dismiss
     )
-}
-
-/**
- * 徕卡一瞬式取景框：预览铺满全屏，画幅只决定出片裁切。
- * 界面锁定竖屏，不再区分横竖布局。
- */
-@Composable
-private fun LeicaViewfinderFrame(
-    controller: CameraController,
-    state: CameraUiState
-) {
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        // 逆向自徕卡 res/layout/f6x.xml：主预览 TextureView 是 match_parent × match_parent，
-        // 取景时画面铺满屏幕，画幅比例只决定出片裁切，不再做 4:3 内接小框。
-        Viewfinder(controller = controller, state = state, modifier = Modifier.fillMaxSize())
-
-        // 画幅角标：左上角小字，不压中心构图区
-        Text(
-            text = stringResource(state.photoAspect.labelRes),
-            color = Color.White.copy(alpha = 0.75f),
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 10.dp, top = 8.dp)
-        )
-    }
 }
 
 /**
@@ -575,7 +702,7 @@ private fun MoonBadge(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Color(0xCC0B0B0D))
-            .border(1.dp, FanhuaGold.copy(alpha = 0.85f), RoundedCornerShape(50))
+            .border(1.dp, FanhuaAccent.copy(alpha = 0.55f), RoundedCornerShape(50))
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -583,13 +710,13 @@ private fun MoonBadge(
             Icon(
                 imageVector = FanhuaIcons.Sparkle,
                 contentDescription = null,
-                tint = FanhuaGold,
+                tint = FanhuaAccent,
                 modifier = Modifier.size(15.dp)
             )
             Spacer(modifier = Modifier.width(7.dp))
             Text(
                 text = stringResource(R.string.supermoon_badge),
-                color = FanhuaGold,
+                color = FanhuaAccent,
                 style = MaterialTheme.typography.labelMedium,
                 letterSpacing = 1.2.sp
             )
@@ -606,7 +733,7 @@ private fun MoonBadge(
                 modifier = Modifier
                     .fillMaxWidth(confidence.coerceIn(0f, 1f))
                     .fillMaxHeight()
-                    .background(FanhuaGold)
+                    .background(FanhuaAccent)
             )
         }
     }
@@ -626,9 +753,7 @@ private fun StatusOverlay(
     ) {
         Row(
             modifier = Modifier
-                .clip(CircleShape)
-                .background(Color(0xCC15161A))
-                .border(1.dp, FanhuaStroke, CircleShape)
+                .liquidSurface(CircleShape, tint = Color(0xE61A1B20), borderColor = Color.White.copy(alpha = 0.15f))
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -636,7 +761,7 @@ private fun StatusOverlay(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (isError) FanhuaRose else FanhuaGold)
+                    .background(if (isError) FanhuaRose else FanhuaAccent)
             )
             Spacer(modifier = Modifier.width(9.dp))
             Text(
@@ -659,9 +784,7 @@ private fun RecordingBadge(modifier: Modifier = Modifier) {
     }
     Row(
         modifier = modifier
-            .clip(CircleShape)
-            .background(Color(0xCC15161A))
-            .border(1.dp, FanhuaStroke, CircleShape)
+            .liquidSurface(CircleShape, tint = Color(0xE61A1B20), borderColor = Color.White.copy(alpha = 0.15f))
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -699,7 +822,7 @@ private fun CountdownOverlay(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = remaining.toString(),
-                color = FanhuaGold,
+                color = FanhuaAccent,
                 style = MaterialTheme.typography.displayLarge
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -766,13 +889,13 @@ private fun PermissionGate(onRequest: () -> Unit) {
                 modifier = Modifier
                     .size(56.dp)
                     .clip(CircleShape)
-                    .background(Color(0x1FFFFC53D)),
+                    .background(FanhuaAccent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = FanhuaIcons.Aperture,
                     contentDescription = null,
-                    tint = FanhuaGold,
+                    tint = FanhuaAccent,
                     modifier = Modifier.size(26.dp)
                 )
             }

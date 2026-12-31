@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +39,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.theme.Leica
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fanhua.camera.R
 import com.fanhua.camera.camera.core.CameraController
@@ -113,9 +117,9 @@ fun DetectorSection(
                             .clip(CircleShape)
                             .background(
                                 if (state.detectorReady) {
-                                    MaterialTheme.colorScheme.primary
+                                    FanhuaAccent
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    Color.White.copy(alpha = 0.62f)
                                 }
                             )
                     )
@@ -127,18 +131,18 @@ fun DetectorSection(
                             stringResource(R.string.detector_need_model)
                         },
                         color = if (state.detectorReady) {
-                            MaterialTheme.colorScheme.primary
+                            FanhuaAccent
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            Color.White.copy(alpha = 0.62f)
                         },
-                        style = MaterialTheme.typography.bodyMedium
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.detector_desc),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall
+                    color = Color.White.copy(alpha = 0.62f),
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp)
                 )
             }
 
@@ -149,21 +153,21 @@ fun DetectorSection(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(R.string.detector_downloading),
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge
+                            color = FanhuaAccent,
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, letterSpacing = 0.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         // 速度：始终显示，未知时显示占位
                         Text(
                             text = formatSpeed(state.detectorDownloadSpeed),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium
+                            color = Color.White.copy(alpha = 0.62f),
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, letterSpacing = 0.sp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = "${percent ?: 0}%",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge
+                            color = FanhuaAccent,
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, letterSpacing = 0.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -172,32 +176,33 @@ fun DetectorSection(
                         animationSpec = tween(durationMillis = 300),
                         label = "downloadProgress"
                     )
-                    // Google 风格波浪进度条：进度从左往右增长，波浪流动表示进行中
+                    // 液态玻璃琥珀金波浪进度条：进度从左往右增长，波浪流动表示进行中
                     WaveProgressBar(
                         progress = animated,
                         modifier = Modifier.fillMaxWidth(),
                         height = 6.dp,
-                        color = MaterialTheme.colorScheme.primary
+                        color = FanhuaAccent,
+                        trackColor = Color.White.copy(alpha = 0.12f)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = formatBytes(state.detectorDownloadedBytes),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall
+                            color = Color.White.copy(alpha = 0.62f),
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp)
                         )
                         Text(
                             text = " / " + formatBytes(state.detectorTotalBytes),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall
+                            color = Color.White.copy(alpha = 0.62f),
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp)
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         val remain = remainingSeconds(state)
                         if (remain > 0) {
                             Text(
                                 text = "剩余 " + formatDuration(remain),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall
+                                color = Color.White.copy(alpha = 0.62f),
+                                style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp)
                             )
                         }
                     }
@@ -248,18 +253,18 @@ fun DetectorSection(
                     Text(
                         text = "自定义模型（.tflite）",
                         color = if (state.detectorModelId == DetectorModels.CUSTOM_ID) {
-                            MaterialTheme.colorScheme.primary
+                            FanhuaAccent
                         } else {
-                            MaterialTheme.colorScheme.onSurface
+                            Color.White
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
                         modifier = Modifier.weight(1f)
                     )
                     if (state.detectorModelId == DetectorModels.CUSTOM_ID) {
                         Icon(
                             imageVector = FanhuaIcons.Check,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = FanhuaAccent,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -300,16 +305,16 @@ fun DetectorSection(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = text,
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodyMedium,
+                color = FanhuaAccent,
+                style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
                 modifier = Modifier.padding(horizontal = 6.dp)
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = stringResource(R.string.detector_download_failed_hint),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.62f),
+            style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp),
             modifier = Modifier.padding(horizontal = 6.dp)
         )
     }
@@ -337,21 +342,21 @@ private fun ModelRow(
                 Text(
                     text = stringResource(definition.displayNameRes),
                     color = if (isActive) {
-                        MaterialTheme.colorScheme.primary
+                        FanhuaAccent
                     } else {
-                        MaterialTheme.colorScheme.onSurface
+                        Color.White
                     },
-                    style = MaterialTheme.typography.bodyMedium
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
                 )
                 if (isActive) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.detector_model_selected),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelSmall,
+                        color = FanhuaAccent,
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                            .background(FanhuaAccent.copy(alpha = 0.16f))
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
@@ -367,8 +372,8 @@ private fun ModelRow(
                     append(" ")
                     append(String.format(java.util.Locale.US, "%.1f", definition.accuracy))
                 },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium
+                color = Color.White.copy(alpha = 0.62f),
+                style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
@@ -376,19 +381,19 @@ private fun ModelRow(
             isBusy -> {
                 Text(
                     text = stringResource(R.string.detector_downloading),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelSmall
+                    color = FanhuaAccent,
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp)
                 )
             }
             isDownloaded -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.detector_model_delete),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelSmall,
+                        color = Leica.RedBright,
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, letterSpacing = 0.sp),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f))
+                            .background(Leica.RedBright.copy(alpha = 0.14f))
                             .clickable { onDelete() }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -397,11 +402,11 @@ private fun ModelRow(
             else -> {
                 Text(
                     text = stringResource(R.string.detector_download),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF141416),
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, letterSpacing = 0.sp),
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(FanhuaAccent)
                         .clickable { onDownload() }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 )

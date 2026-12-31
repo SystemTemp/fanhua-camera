@@ -3,24 +3,35 @@ package com.fanhua.camera
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
-import com.fanhua.camera.camera.core.CameraXEngine
-import com.fanhua.camera.camera.core.CaptureMode
 import com.fanhua.camera.ui.FanhuaCameraApp
 import com.fanhua.camera.ui.theme.FanhuaTheme
+import com.haooz.nexioui.material.NexioMaterial
+import com.haooz.nexioui.material.NexioMaterialLevel
+import com.haooz.nexioui.theme.NexioTheme
+import com.haooz.softglass.GlassMaterialLevel
+import com.haooz.softglass.SoftGlassTheme
 
 class MainActivity : AppCompatActivity() {
 
-    private var engine: CameraXEngine? = null
+    private val viewModel: CameraViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val controller = CameraXEngine(this, this, lifecycleScope)
-        engine = controller
+        val controller = viewModel.controller(this)
         setContent {
-            FanhuaTheme {
-                FanhuaCameraApp(controller)
+            // 全局液态玻璃材质档：NexioUI 控件的玻璃参数统一从 NexioMaterial 读取
+            NexioMaterial.level = NexioMaterialLevel.Liquid
+            SoftGlassTheme(
+                level = GlassMaterialLevel.LIQUID,
+                isDark = true
+            ) {
+                NexioTheme(isDark = true) {
+                    FanhuaTheme {
+                        FanhuaCameraApp(controller)
+                    }
+                }
             }
         }
     }
@@ -28,26 +39,9 @@ class MainActivity : AppCompatActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return true
-            val controller = engine
-            if (controller != null) {
-                when (controller.state.value.mode) {
-                    CaptureMode.PHOTO, CaptureMode.SUPER_RES -> controller.takePhoto()
-                    CaptureMode.VIDEO, CaptureMode.PRO ->
-                        if (controller.state.value.recording) {
-                            controller.stopRecording()
-                        } else {
-                            controller.startRecording()
-                        }
-                }
-                return true
-            }
+            viewModel.onVolumeKey()
+            return true
         }
         return super.onKeyDown(keyCode, event)
-    }
-
-    override fun onDestroy() {
-        engine?.release()
-        engine = null
-        super.onDestroy()
     }
 }

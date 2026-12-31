@@ -1,19 +1,24 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.fanhua.camera"
-    compileSdk = 34
+    // SoftGlass / NexioUI 与 Compose 1.13 的 AAR 元数据要求 compileSdk ≥ 37.1
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.fanhua.camera"
         minSdk = 26
         targetSdk = 34
-        versionCode = 44
-        versionName = "0.1.43-beta"
+        versionCode = 45
+        versionName = "0.2.0-beta"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -28,13 +33,18 @@ android {
         create("release") {
             storeFile = rootProject.file("signing/fanhua-release.p12")
             // 口令不硬编码：CI 从 secrets 注入，本地回落默认值保证构建可用
-            storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "fanhua2026"
-            keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "fanhua"
-            keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "fanhua2026"
+            storePassword = System.getenv("SIGNING_STORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "fanhua2026"
+            keyAlias = System.getenv("SIGNING_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "fanhua"
+            keyPassword = System.getenv("SIGNING_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "fanhua2026"
         }
     }
 
     buildTypes {
+        debug {
+            // 与正式包并存：调试包使用独立 applicationId，便于和已安装的 release 版同时调试
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             // 开启 R8 代码压缩与资源压缩：可去掉未使用的 Compose / CameraX 代码路径，
             // 显著缩小 APK 体积。
@@ -54,10 +64,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {
@@ -91,14 +97,15 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
 
-    implementation(platform("androidx.compose:compose-bom:2024.09.03"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.animation:animation")
-    debugImplementation("androidx.compose.ui:ui-tooling")
+    // Compose 1.13（与 SoftGlass / NexioUI 的编译基线一致）
+    val composeVersion = "1.13.0"
+    implementation("androidx.compose.ui:ui:$composeVersion")
+    implementation("androidx.compose.ui:ui-graphics:$composeVersion")
+    implementation("androidx.compose.ui:ui-tooling-preview:$composeVersion")
+    implementation("androidx.compose.foundation:foundation:$composeVersion")
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation("androidx.compose.animation:animation:$composeVersion")
+    debugImplementation("androidx.compose.ui:ui-tooling:$composeVersion")
 
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
@@ -114,6 +121,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    // 液态玻璃：SoftGlass 负责采样 / G2 连续圆角 / 模糊折射着色器，NexioUI 提供 HyperOS 风格玻璃控件
+    implementation("com.github.HaoZai000.SoftGlass:softglass:0.1.12")
+    implementation("com.github.HaoZai000.NexioUI:nexioui:0.2.2")
     testImplementation("junit:junit:4.13.2")
     // 单元测试里 Android 的 org.json 是桩实现，需用真实实现替换
     testImplementation("org.json:json:20240303")

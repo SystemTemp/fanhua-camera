@@ -20,6 +20,13 @@ dependencyResolutionManagement {
         // repo1.maven.org 对本机返回 500，显式走 repo.maven.apache.org 取 AAR 主体
         maven("https://repo.maven.apache.org/maven2")
         mavenCentral()
+        // SoftGlass / NexioUI（HaoZai000）经 JitPack 发布
+        maven("https://jitpack.io") {
+            content {
+                includeGroup("com.github.HaoZai000.SoftGlass")
+                includeGroup("com.github.HaoZai000.NexioUI")
+            }
+        }
     }
 }
 

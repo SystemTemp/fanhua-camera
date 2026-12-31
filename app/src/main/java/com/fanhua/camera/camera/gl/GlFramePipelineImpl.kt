@@ -162,10 +162,29 @@ class GlFramePipelineImpl : GlFramePipeline {
 
         val gradeTarget = GlUtil.ensureFramebuffer(gradeBuffer, inputWidth, inputHeight)
         gradeBuffer = gradeTarget
-        // ── 处理顺序：LUT（真实 3D LUT）→ 参数调色 → 超分 → bloom/颗粒/暗角 ──
-        // 这样参数化调色可以叠加在真实 LUT 之上，而 LUT 滤镜的 grade 是恒等参数，
-        // 两者互不干扰。LUT 强度用 lutIntensity，与用户可调的 intensity 分开。
-        var baseTexture = textureId
+        // ── 处理顺序：输入转 2D → 参数调色 → 真实 3D LUT → 超分 → bloom/颗粒/暗角 ──
+        //
+        // 关键约束：LUT pass 只能用 sampler2D 采样 2D 纹理，所以必须先由 GradePass
+        // 把原始输入统一落到 2D 帧缓冲（gradeTarget）上：
+        //   · 预览输入是 OES 外部纹理：早先 LUT pass 直接吃 OES 纹理 id，把它绑到
+        //     GL_TEXTURE_2D 属于非法操作（logcat 每帧刷 GL_INVALID_OPERATION 0x502），
+        //     采样只能拿到上一帧残留的 2D 绑定（上一帧 finish 纹理）→ 画面反馈拖影/扭曲；
+        //   · 成片输入是 GLUtils 上传的位图纹理：早先 LUT pass 直接采它，颜色整张错乱。
+        // 现在 LUT pass 永远只采样我们自己的 2D 帧缓冲纹理；OES 变换矩阵与防抖都在
+        // GradePass 里完成，LUT 滤镜的 grade 本身是恒等参数，顺序互换不影响观感。
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, gradeTarget.framebufferId)
+        GLES20.glViewport(0, 0, inputWidth, inputHeight)
+        gradePass(oes).draw(
+            textureId,
+            textureMatrix,
+            if (stabilizationEnabled) stabilizationMatrix else GlUtil.IDENTITY_3X3,
+            if (stabilizationEnabled) stabilizationCrop else 1f,
+            if (outputHeight > 0) outputWidth.toFloat() / outputHeight.toFloat() else 1f,
+            1f,
+            grade,
+            intensity
+        )
+        var baseTexture = gradeTarget.textureId
         var baseWidth = inputWidth
         var baseHeight = inputHeight
 
@@ -177,7 +196,7 @@ class GlFramePipelineImpl : GlFramePipeline {
             val lutSize = currentLutSize
             val grid = ceil(sqrt(lutSize.toDouble())).toInt()
             ensureLut().draw(
-                textureId,
+                baseTexture,
                 lutTextureId,
                 lutSize.toFloat(),
                 grid.toFloat(),
@@ -186,21 +205,6 @@ class GlFramePipelineImpl : GlFramePipeline {
             )
             baseTexture = lutTarget.textureId
         }
-
-        // 参数调色（对 LUT 结果做二次微调）
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, gradeTarget.framebufferId)
-        GLES20.glViewport(0, 0, inputWidth, inputHeight)
-        gradePass(oes).draw(
-            baseTexture,
-            if (lutActive) GlUtil.IDENTITY_4X4 else textureMatrix,
-            if (stabilizationEnabled) stabilizationMatrix else GlUtil.IDENTITY_3X3,
-            if (stabilizationEnabled) stabilizationCrop else 1f,
-            if (outputHeight > 0) outputWidth.toFloat() / outputHeight.toFloat() else 1f,
-            1f,
-            grade,
-            intensity
-        )
-        baseTexture = gradeTarget.textureId
 
         if (superResolution && (outputWidth > inputWidth || outputHeight > inputHeight)) {
             val easuTarget = GlUtil.ensureFramebuffer(easuBuffer, outputWidth, outputHeight)

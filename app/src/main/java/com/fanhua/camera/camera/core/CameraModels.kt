@@ -46,10 +46,11 @@ enum class FlashMode(@StringRes val labelRes: Int) {
 
 /** 照片画幅：取景所见即所得，保存时按画幅居中裁切。 */
 enum class PhotoAspect(@StringRes val labelRes: Int) {
-    FULL(R.string.aspect_full),
+    // 默认画幅 4:3 放第一位：设置页的分段控件按 entries 顺序展示，与默认值保持一致
     RATIO_4_3(R.string.aspect_4_3),
     RATIO_16_9(R.string.aspect_16_9),
-    RATIO_1_1(R.string.aspect_1_1);
+    RATIO_1_1(R.string.aspect_1_1),
+    FULL(R.string.aspect_full);
 
     /**
      * 是否「不裁切」模式。裁切逻辑用它判断，而不是靠 [ratio] 是否为 0，

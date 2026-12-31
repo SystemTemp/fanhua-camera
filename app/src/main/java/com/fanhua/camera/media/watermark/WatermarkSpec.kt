@@ -1,6 +1,5 @@
 package com.fanhua.camera.media.watermark
 
-import android.graphics.RectF
 import org.json.JSONObject
 
 /**
@@ -26,7 +25,9 @@ data class WatermarkSpec(
     /** 字体定义表，key 如 f1/f2。 */
     val fonts: Map<String, FontSpec>,
     /** 各槽位的布局树，key 如 layout / bottom_left / top_right。 */
-    val slots: Map<String, List<LayoutNode>>
+    val slots: Map<String, List<LayoutNode>>,
+    /** 品牌 logo 的 white/black 默认 drawable（小米品牌及素材回退用）。 */
+    val brandLogos: Map<String, String> = emptyMap()
 ) {
     /** 取当前语言下的显示名。 */
     fun displayName(langTag: String): String = when {
@@ -126,6 +127,8 @@ data class LayoutNode(
     val height: Dim,
     val orientation: String,
     val gravity: List<String>,
+    /** Child alignment inside its parent (the source JSON calls this layoutGravity). */
+    val layoutGravity: List<String> = emptyList(),
     val marginLeft: Float,
     val marginTop: Float,
     val marginRight: Float,
@@ -142,8 +145,24 @@ data class LayoutNode(
     val textColor: String?,
     // ---- ImageView 专属 ----
     val imageRes: String?,
-    /** 品牌 logo 候选（按设备品牌选）。 */
-    val logoCandidates: Map<String, String>?,
+    /** 品牌 logo 候选（按设备品牌选，可选）。 */
+    val logoCandidates: Map<String, String>? = null,
+    /** path.pathType：direct / fill / select / null。 */
+    val pathType: String? = null,
+    /** path.pathType=direct 时的 drawable 资源名。 */
+    val pathRes: String? = null,
+    /** path.pathType=select 时按主题名选择的候选 drawable。 */
+    val imageCandidates: Map<String, String>? = null,
+    /** path.pathType=fill 时品牌 logo 的着色前景索引。 */
+    val logoForegroundIndex: Int? = null,
+    /** path.pathType=fill 时的着色前景索引（普通填充符号）。 */
+    val pathForegroundIndex: Int? = null,
+    /** textParsed 未给 format 时的默认时间格式（如 HH:mm、yyyy.MM.dd）。 */
+    val timeFormat: String? = null,
+    /** 文本是否需要转大写。 */
+    val textUpper: Boolean = false,
+    /** optional=true 且 enabled=false 的节点默认不绘制（如用户可关闭的签名/图标）。 */
+    val enabled: Boolean = true,
     /** 徕卡原生 displayHeight（dp）；0 表示未指定。 */
     val displayHeight: Float? = null,
     /** 徕卡原生 displayWidth（dp）；0 表示未指定。 */
@@ -193,6 +212,21 @@ class WatermarkRepository(
 ) {
     private var root: JSONObject? = null
     private val cache = HashMap<String, WatermarkSpec?>()
+
+    /** 顶层 brandLogos：white/black 变体的默认品牌 logo（不含 _fallback）。 */
+    private var brandLogoVariants: Map<String, String>? = null
+
+    private fun defaultBrandLogos(): Map<String, String> {
+        brandLogoVariants?.let { return it }
+        val map = HashMap<String, String>()
+        val bl = root().optJSONObject("brandLogos")
+        bl?.optJSONObject("xiaomi")?.let { x ->
+            x.optString("white").takeIf { it.isNotBlank() }?.let { map["white"] = it }
+            x.optString("black").takeIf { it.isNotBlank() }?.let { map["black"] = it }
+        }
+        brandLogoVariants = map
+        return map
+    }
 
     private fun root(): JSONObject {
         root?.let { return it }
@@ -272,7 +306,7 @@ class WatermarkRepository(
             for (k in s.keys()) {
                 val arr = s.optJSONArray(k) ?: continue
                 slots[k] = (0 until arr.length()).mapNotNull { i ->
-                    arr.optJSONObject(i)?.let { parseNode(it) }
+                    arr.optJSONObject(i)?.let { parseNode(it, defaultBrandLogos()) }
                 }
             }
         }
@@ -287,7 +321,8 @@ class WatermarkRepository(
             themes = themes,
             defaultTheme = o.optString("defaultTheme").takeIf { it.isNotBlank() },
             fonts = fonts,
-            slots = slots
+            slots = slots,
+            brandLogos = defaultBrandLogos()
         )
     }
 
@@ -349,7 +384,7 @@ class WatermarkRepository(
         )
     }
 
-    private fun parseNode(o: JSONObject): LayoutNode {
+    private fun parseNode(o: JSONObject, brandLogos: Map<String, String> = emptyMap()): LayoutNode {
         val type = when (o.optString("type").lowercase()) {
             "layout" -> NodeType.LAYOUT
             "textview", "text" -> NodeType.TEXT
@@ -363,7 +398,7 @@ class WatermarkRepository(
         val children = ArrayList<LayoutNode>()
         o.optJSONArray("children")?.let { arr ->
             for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { children.add(parseNode(it)) }
+                arr.optJSONObject(i)?.let { children.add(parseNode(it, brandLogos)) }
             }
         }
         val textParsed = o.optJSONObject("textParsed")?.let { t ->
@@ -371,20 +406,28 @@ class WatermarkRepository(
             t.optJSONArray("fields")?.let { f ->
                 for (i in 0 until f.length()) fields.add(f.optString(i))
             }
+            val kind = when (t.optString("kind").lowercase()) {
+                "model" -> TextKind.MODEL
+                "exif" -> TextKind.EXIF
+                "time" -> TextKind.TIME
+                "location" -> TextKind.LOCATION
+                "custom" -> TextKind.CUSTOM
+                "filter" -> TextKind.FILTER
+                "literal" -> TextKind.LITERAL
+                else -> TextKind.UNKNOWN
+            }
+            val template = when {
+                t.optString("template").isNotBlank() -> t.optString("template")
+                kind == TextKind.LITERAL -> t.optString("value")
+                else -> t.optString("template")
+            }
             TextSpec(
-                kind = when (t.optString("kind").lowercase()) {
-                    "model" -> TextKind.MODEL
-                    "exif" -> TextKind.EXIF
-                    "time" -> TextKind.TIME
-                    "location" -> TextKind.LOCATION
-                    "custom" -> TextKind.CUSTOM
-                    "filter" -> TextKind.FILTER
-                    "literal" -> TextKind.LITERAL
-                    else -> TextKind.UNKNOWN
-                },
-                template = t.optString("template"),
+                kind = kind,
+                template = template,
                 fields = fields,
-                defaultAlpha = if (t.has("default")) t.optDouble("default").toFloat() else null
+                defaultAlpha = if (t.has("default") && t.optString("default").toDoubleOrNull() != null) {
+                    t.optDouble("default").toFloat()
+                } else null
             )
         }
         val logoCandidates = o.optJSONObject("logoCandidates")?.let { m ->
@@ -399,6 +442,9 @@ class WatermarkRepository(
             height = parseDim(o.optJSONObject("height")),
             orientation = o.optString("orientation", "horizontal"),
             gravity = gravity,
+            layoutGravity = o.optJSONArray("layoutGravity")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }
+            } ?: emptyList(),
             marginLeft = o.optJSONObject("marginLeft")?.optDouble("value", 0.0)?.toFloat() ?: 0f,
             marginTop = o.optJSONObject("marginTop")?.optDouble("value", 0.0)?.toFloat() ?: 0f,
             marginRight = o.optJSONObject("marginRight")?.optDouble("value", 0.0)?.toFloat() ?: 0f,
@@ -419,8 +465,29 @@ class WatermarkRepository(
             fontRef = o.optString("fontRef").takeIf { it.isNotBlank() },
             textSize = if (o.has("textSize")) o.optDouble("textSize").toFloat() else null,
             textColor = o.optString("textColor").takeIf { it.startsWith("#") },
-            imageRes = o.optString("imageRes").takeIf { it.isNotBlank() },
+            imageRes = o.optString("imageRes").takeIf { it.isNotBlank() } ?: run {
+                val path = o.optJSONObject("path")
+                if (path?.optString("assetKind") == "brandLogo") {
+                    brandLogos["black"] ?: brandLogos["white"]
+                } else null
+            },
             logoCandidates = logoCandidates,
+            pathType = o.optJSONObject("path")?.optString("pathType")?.takeIf { it.isNotBlank() },
+            pathRes = o.optJSONObject("path")?.optString("res")?.takeIf { it.isNotBlank() },
+            imageCandidates = o.optJSONObject("path")?.optJSONObject("candidates")?.let { c ->
+                val map = HashMap<String, String>()
+                for (k in c.keys()) map[k] = c.optString(k)
+                map
+            },
+            logoForegroundIndex = if (o.optJSONObject("path")?.optString("assetKind") == "brandLogo") {
+                o.optJSONObject("path")?.optInt("foregroundIndex", -1)?.takeIf { it >= 0 }
+            } else null,
+            pathForegroundIndex = if (o.optJSONObject("path")?.has("foregroundIndex") == true) {
+                o.optJSONObject("path")?.optInt("foregroundIndex", -1)?.takeIf { it >= 0 }
+            } else null,
+            timeFormat = o.optJSONObject("textParsed")?.optString("format")?.takeIf { it.isNotBlank() },
+            textUpper = o.optBoolean("textUpper", false),
+            enabled = !(o.has("enabled") && !o.optBoolean("enabled", true)),
             // displayHeight / displayWidth 是徕卡原生 ImageView 的尺寸字段，
             // 形如 {"kind":"dp","value":64.0}，值为 0 时视为未指定。
             displayHeight = o.optJSONObject("displayHeight")

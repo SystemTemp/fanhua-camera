@@ -20,7 +20,6 @@ import com.fanhua.camera.R
 import com.fanhua.camera.camera.analyzer.MoonDetector
 import com.fanhua.camera.camera.core.PhotoAspect
 import com.fanhua.camera.camera.core.WatermarkMode
-import com.fanhua.camera.camera.filters.FilterGroup
 import com.fanhua.camera.camera.filters.FilterPreset
 import com.fanhua.camera.camera.gl.EglCore
 import com.fanhua.camera.camera.gl.createGlFramePipeline
@@ -68,8 +67,16 @@ class PhotoProcessor(private val context: Context) {
     }
 
     private val brandLogo: Bitmap? by lazy {
+        val brand = com.fanhua.camera.media.watermark.WatermarkLogic.brandKey(Build.MANUFACTURER)
+            ?: return@lazy null
+        val resId = when (brand) {
+            "redmi" -> context.resources.getIdentifier("wm_leica_1_redmi_black", "drawable", context.packageName)
+            "poco" -> context.resources.getIdentifier("wm_leica_1_poco_black", "drawable", context.packageName)
+            else -> R.drawable.wm_xiaomi_black
+        }
+        if (resId == 0) return@lazy null
         try {
-            BitmapFactory.decodeResource(context.resources, R.drawable.wm_xiaomi_black)
+            BitmapFactory.decodeResource(context.resources, resId)
         } catch (e: Exception) {
             null
         }
@@ -108,7 +115,8 @@ class PhotoProcessor(private val context: Context) {
      * @param upscale 是否超分放大（长边上限 [MAX_SUPER_RES_EDGE]）
      * @param aspect 照片画幅，[PhotoAspect.FULL] 表示不裁切
      * @param mirror 前置镜像，true 时水平翻转（在旋转之后、裁切之前）
-     * @param watermarkMode 徕卡水印模式（OFF/FRAME/EMBEDDED）；非 LEICA 组滤镜时不生效
+     * @param watermarkMode 水印模式（OFF/FRAME/EMBEDDED），适用于全部滤镜预设
+     * @param applyWatermark false 时禁止重复添加水印（用于已有水印照片的再处理）
      */
     fun process(
         source: File,
@@ -121,26 +129,28 @@ class PhotoProcessor(private val context: Context) {
         /** 自动构图裁切框（归一化坐标）；null 表示不裁切。 */
         autoCrop: com.fanhua.camera.camera.detect.NormRect? = null,
         /** 超级月亮：命中月亮时在成片上增强并适度放大圆盘（直出）。 */
-        superMoon: Boolean = false
+        superMoon: Boolean = false,
+        /** false is used when reprocessing a photograph which already has a watermark. */
+        applyWatermark: Boolean = true
     ): Uri? {
         DebugLog.log(
             "Photo",
             "开始处理 preset=${preset.name} intensity=$intensity upscale=$upscale " +
                 "aspect=${aspect.name} mirror=$mirror watermarkMode=$watermarkMode"
         )
-        val needsGeometry = aspect != PhotoAspect.FULL || mirror
+        val shouldWatermark = applyWatermark && watermarkMode != WatermarkMode.OFF
+        val needsGeometry = aspect != PhotoAspect.FULL || mirror || autoCrop != null
 
-        // 原图 + 不超分 + 不需要几何处理：字节级直接复制，连解码都省了（EXIF 天然保留）
-        if (preset == FilterPreset.ORIGINAL && !upscale && !needsGeometry) {
-            DebugLog.log("Photo", "原图且无需几何处理 -> 直接复制（不走 GL 管线）")
+        // Only a genuinely untouched, non-watermarked original can be copied byte-for-byte.
+        if (preset == FilterPreset.ORIGINAL && !upscale && !needsGeometry && !shouldWatermark) {
+            DebugLog.log("Photo", "原图且无需几何/水印处理 -> 直接复制")
             return saveOriginal(source)
         }
 
-        // 原图 + 需要画幅/镜像：走纯 CPU 几何路径。
-        // 不走 GL 是因为 ORIGINAL 预设的 FinishPass 仍会叠加 bloom，会改变「原图」的观感。
+        // ORIGINAL never enters GL: even its FinishPass changes the photograph's appearance.
         if (preset == FilterPreset.ORIGINAL && !upscale) {
-            DebugLog.log("Photo", "原图 + 画幅/镜像 -> 纯 CPU 几何处理")
-            return saveGeometryOnly(source, preset, aspect, mirror, autoCrop)
+            DebugLog.log("Photo", "原图 -> 纯 CPU 几何/水印处理")
+            return saveGeometryOnly(source, preset, aspect, mirror, autoCrop, watermarkMode, applyWatermark)
         }
 
         // LUT 解析：内置真实 LUT（look_/tone_）与用户导入 LUT 都要走；
@@ -154,8 +164,8 @@ class PhotoProcessor(private val context: Context) {
         if (preset == FilterPreset.CUSTOM_LUT && lut == null) {
             DebugLog.log("Photo", "CUSTOM_LUT 未导入 LUT")
             // 没有 LUT 时仍要保证画幅/镜像生效，所以需要几何处理时走纯 CPU 路径
-            return if (needsGeometry) {
-                saveGeometryOnly(source, preset, aspect, mirror, autoCrop)
+            return if (needsGeometry || shouldWatermark) {
+                saveGeometryOnly(source, preset, aspect, mirror, autoCrop, watermarkMode, applyWatermark)
             } else {
                 saveOriginal(source)
             }
@@ -183,12 +193,13 @@ class PhotoProcessor(private val context: Context) {
             // 3) 画幅裁切（旋转/镜像之后、加徕卡框之前）
             if (aspect != PhotoAspect.FULL) {
                 working = swapBitmap(working, cropToAspect(working, aspect))
-                // 自动构图裁切：按检测到的主体框裁切画面
-                if (autoCrop != null) {
-                    working = swapBitmap(working, cropToRect(working, autoCrop))
-                }
                 decoded = working
                 DebugLog.log("Photo", "画幅裁切 ${aspect.name} -> ${working.width}x${working.height}")
+            }
+            // Auto crop is independent of the selected output aspect and is applied exactly once.
+            if (autoCrop != null) {
+                working = swapBitmap(working, cropToRect(working, autoCrop))
+                decoded = working
             }
 
             val srcWidth = working.width
@@ -280,24 +291,9 @@ class PhotoProcessor(private val context: Context) {
                 }
             }
 
-            // 7) 水印（受三态模式控制，仅 LEICA 组滤镜生效）
-            if (watermarkMode != WatermarkMode.OFF && preset.group == FilterGroup.LEICA) {
-                val decorated = try {
-                    // 优先用新的通用水印渲染器（支持徕卡全部 85 个水印样式）
-                    renderWatermark(result, source, watermarkMode, preset, intensity)
-                } catch (e: Exception) {
-                    DebugLog.log("Photo", "水印渲染失败，回退旧实现: ${e.message}")
-                    try {
-                        when (watermarkMode) {
-                            WatermarkMode.FRAME -> drawLeicaFrame(result, readExifInfo(source))
-                            WatermarkMode.EMBEDDED -> drawEmbeddedWatermark(result, readExifInfo(source))
-                            else -> result
-                        }
-                    } catch (e2: Exception) {
-                        DebugLog.log("Photo", "旧水印实现也失败: ${e2.message}")
-                        result
-                    }
-                }
+            // 7) Watermark is independent of the selected filter group.
+            if (shouldWatermark) {
+                val decorated = renderWatermark(result, source, watermarkMode, preset, intensity)
                 if (decorated !== result) {
                     result.recycle()
                     result = decorated
@@ -313,10 +309,10 @@ class PhotoProcessor(private val context: Context) {
             DebugLog.log("Photo", "GL 管线 OOM，降级原图直出: ${oom.message}")
             decoded?.recycle(); decoded = null
             output?.recycle(); output = null
-            return saveOriginal(source)
+            return fallbackSave(source, preset, aspect, mirror, autoCrop, watermarkMode, applyWatermark)
         } catch (e: Exception) {
             DebugLog.log("Photo", "GL 管线失败: ${e.javaClass.simpleName}: ${e.message}")
-            return saveOriginal(source)
+            return fallbackSave(source, preset, aspect, mirror, autoCrop, watermarkMode, applyWatermark)
         } finally {
             pipeline.release()
             eglSurface?.let { surface -> eglCore?.destroySurface(surface) }
@@ -360,18 +356,42 @@ class PhotoProcessor(private val context: Context) {
         val data = com.fanhua.camera.media.watermark.WatermarkRenderer.RenderData(
             deviceModel = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
             appVersion = appVersionName,
-            timeMillis = System.currentTimeMillis(),
+            timeMillis = readCaptureTime(source),
             focalLength = exif.focalMm.takeIf { it.isNotBlank() },
             aperture = exif.aperture.takeIf { it.isNotBlank() },
             shutterSpeed = exif.speed.takeIf { it.isNotBlank() },
             iso = exif.iso.takeIf { it.isNotBlank() },
             location = null,
-            filterName = null,
-            themeName = if (mode == WatermarkMode.EMBEDDED) "black" else "white"
+            filterName = runCatching { context.getString(preset.labelRes) }.getOrDefault(preset.name),
+            themeName = if (mode == WatermarkMode.EMBEDDED) "black" else "white",
+            requestedRenderMode = if (mode == WatermarkMode.EMBEDDED) {
+                com.fanhua.camera.media.watermark.RenderMode.OVERLAY
+            } else {
+                null
+            }
         )
         DebugLog.log("Photo", "水印渲染 spec=$specId mode=$mode theme=${data.themeName}")
-        return renderer.apply(photo, spec, data)
+        val rendered = try {
+            renderer.apply(photo, spec, data)
+        } catch (e: Exception) {
+            DebugLog.log("Photo", "watermark render exception: ${e.javaClass.simpleName}: ${e.message}")
+            photo
+        }
+        if (rendered === photo) {
+            val legacyExif = exif.copy(timeText = formatCaptureTimeText(data.timeMillis))
+            return try {
+                if (mode == WatermarkMode.EMBEDDED) drawEmbeddedWatermark(photo, legacyExif)
+                else drawLeicaFrame(photo, legacyExif)
+            } catch (e: Exception) {
+                DebugLog.log("Photo", "legacy watermark render failed: ${e.javaClass.simpleName}: ${e.message}")
+                photo
+            }
+        }
+        return rendered
     }
+
+    private fun formatCaptureTimeText(timeMillis: Long): String =
+        SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.US).format(Date(timeMillis))
 
     fun drawLeicaFrame(source: Bitmap, exif: ExifInfo): Bitmap {
         val base = minOf(source.width, source.height).toFloat()
@@ -507,7 +527,7 @@ class PhotoProcessor(private val context: Context) {
      *
      * 在照片底部绘制一条半透明暗带：左侧徕卡标志（自带 sRGB 原色），右侧时间，
      * 中间机型名；文字与 logo 均为浅色，保证在亮/暗照片上都清晰。
-     * 仅 [FilterPreset] 属于 LEICA 组时由调用方传入。
+     * 这是通用渲染器失败时可独立调用的旧式内嵌水印实现。
      */
     fun drawEmbeddedWatermark(source: Bitmap, exif: ExifInfo): Bitmap {
         val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
@@ -571,8 +591,19 @@ class PhotoProcessor(private val context: Context) {
         return out
     }
 
-    /** 当前应用版本名（水印通用渲染器用）。 */
-    private fun appVersionName(): String = appVersionName
+    private fun readCaptureTime(source: File): Long {
+        try {
+            val exif = ExifInterface(source.absolutePath)
+            val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            if (!raw.isNullOrBlank()) {
+                SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(raw)?.let { return it.time }
+            }
+        } catch (e: Exception) {
+            DebugLog.log("Photo", "读取拍摄时间失败: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        return System.currentTimeMillis()
+    }
 
     data class ExifInfo(
         val focalMm: String = "",
@@ -1013,28 +1044,46 @@ class PhotoProcessor(private val context: Context) {
         preset: FilterPreset,
         aspect: PhotoAspect,
         mirror: Boolean,
-        autoCrop: com.fanhua.camera.camera.detect.NormRect? = null
+        autoCrop: com.fanhua.camera.camera.detect.NormRect? = null,
+        watermarkMode: WatermarkMode = WatermarkMode.OFF,
+        applyWatermark: Boolean = true
     ): Uri? {
         var working: Bitmap? = null
         return try {
             working = loadOrientedBitmap(source) ?: return saveOriginal(source)
-            if (mirror) {
-                working = swapBitmap(working, flipHorizontal(working))
-            }
-            if (aspect != PhotoAspect.FULL) {
-                working = swapBitmap(working, cropToAspect(working, aspect))
-                // 自动构图裁切：按检测到的主体框裁切画面
-                if (autoCrop != null) {
-                    working = swapBitmap(working, cropToRect(working, autoCrop))
-                }
+            if (mirror) working = swapBitmap(working, flipHorizontal(working))
+            if (aspect != PhotoAspect.FULL) working = swapBitmap(working, cropToAspect(working, aspect))
+            if (autoCrop != null) working = swapBitmap(working, cropToRect(working, autoCrop))
+            if (applyWatermark && watermarkMode != WatermarkMode.OFF) {
+                val decorated = renderWatermark(working, source, watermarkMode, preset, 1f)
+                if (decorated !== working) working = swapBitmap(working, decorated)
             }
             save(working, preset, source)
+        } catch (oom: OutOfMemoryError) {
+            DebugLog.log("Photo", "几何/水印处理 OOM: ${oom.message}")
+            saveOriginal(source)
         } catch (e: Exception) {
-            DebugLog.log("Photo", "几何处理失败: ${e.message}")
+            DebugLog.log("Photo", "几何/水印处理失败: ${e.javaClass.simpleName}: ${e.message}")
             saveOriginal(source)
         } finally {
             working?.recycle()
         }
+    }
+
+    /** GL fallback must preserve geometry and watermark rather than silently reverting to a raw copy. */
+    private fun fallbackSave(
+        source: File,
+        preset: FilterPreset,
+        aspect: PhotoAspect,
+        mirror: Boolean,
+        autoCrop: com.fanhua.camera.camera.detect.NormRect?,
+        watermarkMode: WatermarkMode,
+        applyWatermark: Boolean
+    ): Uri? = if (aspect != PhotoAspect.FULL || mirror || autoCrop != null ||
+        (applyWatermark && watermarkMode != WatermarkMode.OFF)) {
+        saveGeometryOnly(source, preset, aspect, mirror, autoCrop, watermarkMode, applyWatermark)
+    } else {
+        saveOriginal(source)
     }
 
     /** 原图直接复制：字节级搬运，EXIF 天然完整。 */

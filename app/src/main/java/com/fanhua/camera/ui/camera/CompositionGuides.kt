@@ -1,5 +1,6 @@
 package com.fanhua.camera.ui.camera
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,8 +35,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -46,7 +52,19 @@ import com.fanhua.camera.R
 import com.fanhua.camera.camera.compose.CompositionGuide
 import com.fanhua.camera.camera.compose.CompositionGuideLoader
 import com.fanhua.camera.camera.compose.SmartCompositionCatalog
+import com.fanhua.camera.ui.common.FanhuaIcons
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.liquid.LiquidGlassIconButton
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.liquid.LocalGlassBackdrop
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.liquid.liquidGlass
+import com.fanhua.camera.ui.theme.FanhuaAccent
+import com.fanhua.camera.ui.liquid.rememberAmbientGlassBackdrop
 import com.fanhua.camera.ui.theme.Leica
+import com.haooz.softglass.backdrop.GlassBackdrop
+import com.haooz.softglass.shape.ContinuousRoundedRectangle
+import com.haooz.softglass.shape.continuousBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -103,11 +121,14 @@ fun CompositionGuidePicker(
     val loader = remember { CompositionGuideLoader(context) }
     val smart = remember { SmartCompositionCatalog.smartGuides() }
     val creative = remember { SmartCompositionCatalog.creativeGuides() }
+    val backdrop = LocalGlassBackdrop.current ?: rememberAmbientGlassBackdrop()
+    val panelShape = remember { ContinuousRoundedRectangle(28.dp) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Leica.Ink.copy(alpha = 0.94f))
+            .liquidGlass(backdrop, panelShape, tint = Color(0xAA0D0D10))
+            .continuousBorder(0.75.dp, Color.White.copy(alpha = 0.16f), 28.dp)
             .padding(vertical = 12.dp)
     ) {
         // 标题行
@@ -120,7 +141,7 @@ fun CompositionGuidePicker(
             Text(
                 text = stringResource(R.string.composition_title),
                 color = Leica.Text,
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.6.sp)
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
@@ -129,14 +150,13 @@ fun CompositionGuidePicker(
                 style = MaterialTheme.typography.labelSmall
             )
             Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = stringResource(R.string.composition_close),
-                color = Leica.TextDim,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(2.dp))
-                    .clickable(onClick = onClose)
-                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            LiquidGlassIconButton(
+                icon = FanhuaIcons.Close,
+                contentDescription = stringResource(R.string.composition_close),
+                onClick = onClose,
+                backdrop = backdrop,
+                buttonSize = 34.dp,
+                iconSize = 17.dp
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -153,6 +173,7 @@ fun CompositionGuidePicker(
                 subtitle = stringResource(R.string.composition_entry_desc),
                 selected = autoCompositionEnabled,
                 leading = { AiBadge() },
+                backdrop = backdrop,
                 onClick = {
                     // 一键识别：关面板、开启持续检测引导
                     onClose()
@@ -165,6 +186,7 @@ fun CompositionGuidePicker(
                 subtitle = stringResource(R.string.composition_none_desc),
                 selected = selectedId == null && !autoCompositionEnabled,
                 leading = { NoneBadge() },
+                backdrop = backdrop,
                 onClick = { onSelect(null) },
                 modifier = Modifier.weight(1f)
             )
@@ -203,20 +225,17 @@ fun CompositionGuidePicker(
                     style = MaterialTheme.typography.labelSmall
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                listOf(0.25f, 0.45f, 0.65f, 0.85f).forEach { value ->
-                    val active = kotlin.math.abs(alpha - value) < 0.02f
-                    Text(
-                        text = "${(value * 100).toInt()}%",
-                        color = if (active) Leica.Red else Leica.TextDim,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(2.dp))
-                            .clickable { onAlphaChange(value) }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
+                GlassAlphaSlider(
+                    value = alpha,
+                    onValueChange = onAlphaChange,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "${(alpha.coerceIn(0f, 1f) * 100).toInt()}%",
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }
@@ -229,17 +248,18 @@ private fun EntryCard(
     subtitle: String,
     selected: Boolean,
     leading: @Composable () -> Unit,
+    backdrop: GlassBackdrop,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shape = remember { ContinuousRoundedRectangle(16.dp) }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Leica.Grey.copy(alpha = 0.55f))
-            .border(
-                width = if (selected) 1.5.dp else 0.5.dp,
-                color = if (selected) Leica.Red else Color.White.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(10.dp)
+            .liquidGlass(backdrop, shape, tint = Color(0x661A1B20))
+            .continuousBorder(
+                if (selected) 1.5.dp else 0.5.dp,
+                if (selected) Color(0xFFF2C94C) else Color.White.copy(alpha = 0.14f),
+                16.dp
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -250,7 +270,7 @@ private fun EntryCard(
         Column {
             Text(
                 text = title,
-                color = if (selected) Leica.Red else Leica.Text,
+                color = if (selected) FanhuaAccent else Leica.Text,
                 style = MaterialTheme.typography.labelMedium
             )
             Spacer(modifier = Modifier.height(2.dp))
@@ -273,7 +293,7 @@ private fun AiBadge() {
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Leica.Red.copy(alpha = 0.85f), Leica.Red.copy(alpha = 0.12f))
+                    colors = listOf(FanhuaAccent.copy(alpha = 0.85f), FanhuaAccent.copy(alpha = 0.12f))
                 )
             ),
         contentAlignment = Alignment.Center
@@ -311,7 +331,7 @@ private fun SectionLabel(text: String) {
     Text(
         text = text,
         color = Leica.TextFaint,
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
         modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
     )
 }
@@ -346,7 +366,7 @@ private fun GuideGrid(
                         .background(Color.Black)
                         .border(
                             width = if (selected) 1.5.dp else 0.5.dp,
-                            color = if (selected) Leica.Red else Color.White.copy(alpha = 0.18f),
+                            color = if (selected) FanhuaAccent else Color.White.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(4.dp)
                         )
                         .clickable { onSelect(if (selected) null else guide.id) }
@@ -363,11 +383,39 @@ private fun GuideGrid(
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = guide.id.toString(),
-                    color = if (selected) Leica.Red else Leica.TextFaint,
+                    color = if (selected) FanhuaAccent else Leica.TextFaint,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
         }
+    }
+}
+
+/** Hairline glass slider: no Material ripple, track, or oversized thumb. */
+@Composable
+private fun GlassAlphaSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fraction = value.coerceIn(0f, 1f)
+    Canvas(
+        modifier = modifier.height(32.dp).pointerInput(onValueChange) {
+            fun update(x: Float) = onValueChange((x / size.width).coerceIn(0.05f, 1f))
+            detectDragGestures(
+                onDragStart = { update(it.x) },
+                onDrag = { change, _ -> change.consume(); update(change.position.x) }
+            )
+        }.pointerInput(onValueChange) {
+            detectTapGestures { onValueChange((it.x / size.width).coerceIn(0.05f, 1f)) }
+        }
+    ) {
+        val y = size.height / 2f
+        val end = size.width * fraction
+        drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, y), Offset(size.width, y), 3.dp.toPx(), StrokeCap.Round)
+        drawLine(Color(0xFFF2C94C), Offset(0f, y), Offset(end, y), 3.dp.toPx(), StrokeCap.Round)
+        drawCircle(Color.White.copy(alpha = 0.16f), 8.dp.toPx(), Offset(end, y))
+        drawCircle(Color.White, 4.dp.toPx(), Offset(end, y))
     }
 }
 

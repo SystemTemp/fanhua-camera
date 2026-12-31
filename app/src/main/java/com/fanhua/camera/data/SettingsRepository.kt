@@ -39,7 +39,15 @@ data class AppSettings(
     val mirrorSelfie: Boolean = false,
     val superMoonMode: String = SuperMoonMode.AUTO.name,
     val watermarkMode: String = WatermarkMode.FRAME.name,
-    val shutterSoundEnabled: Boolean = true
+    val shutterSoundEnabled: Boolean = true,
+    /** 是否已经点过启动页的箭头进入引导（语言切换导致重建时跳过光场入场）。 */
+    val onboardingStarted: Boolean = false,
+    /** 引导起始步骤：在 Pexiov 风格开场页选完语言后从 1（声明页）继续。 */
+    val onboardingInitialStep: Int = 0,
+    /** 六步引导是否已完成；完成后不再自动进入引导。 */
+    val onboardingCompleted: Boolean = false,
+    /** 冷启动时是否播放「光场入场」启动页动画。 */
+    val splashEnabled: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -62,6 +70,10 @@ class SettingsRepository(private val context: Context) {
     private val keyWatermark = stringPreferencesKey("watermark")
     private val keySuperMoon = stringPreferencesKey("super_moon")
     private val keyShutterSound = booleanPreferencesKey("shutter_sound")
+    private val keyOnboardingStarted = booleanPreferencesKey("onboarding_started")
+    private val keyOnboardingInitialStep = intPreferencesKey("onboarding_initial_step")
+    private val keyOnboardingCompleted = booleanPreferencesKey("onboarding_completed")
+    private val keySplashEnabled = booleanPreferencesKey("splash_enabled")
 
     /**
      * 设置流。
@@ -103,7 +115,11 @@ class SettingsRepository(private val context: Context) {
                 WatermarkMode.entries.firstOrNull { it.name == raw }?.name
                     ?: WatermarkMode.FRAME.name
             },
-            shutterSoundEnabled = prefs[keyShutterSound] ?: true
+            shutterSoundEnabled = prefs[keyShutterSound] ?: true,
+            onboardingStarted = prefs[keyOnboardingStarted] ?: false,
+            onboardingInitialStep = (prefs[keyOnboardingInitialStep] ?: 0).coerceIn(0, 5),
+            onboardingCompleted = prefs[keyOnboardingCompleted] ?: false,
+            splashEnabled = prefs[keySplashEnabled] ?: true
         )
     }
 
@@ -184,8 +200,35 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[keyShutterSound] = value }
     }
 
-    /** 清空全部拍摄偏好（照片与视频不受影响）。 */
+    suspend fun setOnboardingStarted(value: Boolean) {
+        context.settingsDataStore.edit { it[keyOnboardingStarted] = value }
+    }
+
+    suspend fun setOnboardingInitialStep(step: Int) {
+        context.settingsDataStore.edit { it[keyOnboardingInitialStep] = step.coerceIn(0, 5) }
+    }
+
+    suspend fun setOnboardingCompleted(value: Boolean) {
+        context.settingsDataStore.edit {
+            it[keyOnboardingCompleted] = value
+            if (value) it[keyOnboardingStarted] = true
+        }
+    }
+
+    suspend fun setSplashEnabled(value: Boolean) {
+        context.settingsDataStore.edit { it[keySplashEnabled] = value }
+    }
+
+    /** 清空全部拍摄偏好（照片与视频不受影响）；首次引导状态与启动页开关保留。 */
     suspend fun resetAll() {
-        context.settingsDataStore.edit { it.clear() }
+        context.settingsDataStore.edit { prefs ->
+            val started = prefs[keyOnboardingStarted]
+            val completed = prefs[keyOnboardingCompleted]
+            val splash = prefs[keySplashEnabled]
+            prefs.clear()
+            if (started != null) prefs[keyOnboardingStarted] = started
+            if (completed != null) prefs[keyOnboardingCompleted] = completed
+            if (splash != null) prefs[keySplashEnabled] = splash
+        }
     }
 }

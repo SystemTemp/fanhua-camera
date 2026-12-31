@@ -4,4 +4,5 @@
     <color name="brand_gold">#FFE8C39E</color>
     <color name="brand_ink">#FF14161A</color>
     <color name="ic_launcher_background">#FFFFFFFF</color>
+    <color name="splash_warm">#FFFDF4F0</color>
 </resources>
