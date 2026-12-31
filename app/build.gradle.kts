@@ -17,8 +17,8 @@ android {
         applicationId = "com.fanhua.camera"
         minSdk = 26
         targetSdk = 34
-        versionCode = 45
-        versionName = "0.2.0-beta"
+        versionCode = 46
+        versionName = "0.2.1-beta"
         vectorDrawables {
             useSupportLibrary = true
         }

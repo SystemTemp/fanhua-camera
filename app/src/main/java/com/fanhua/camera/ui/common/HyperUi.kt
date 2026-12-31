@@ -103,7 +103,6 @@ fun HyperSheet(
             onDismiss()
         }
     }
-    BackHandler(onBack = ::dismiss)
     Dialog(
         onDismissRequest = ::dismiss,
         properties = DialogProperties(
@@ -113,6 +112,10 @@ fun HyperSheet(
             dismissOnClickOutside = false
         )
     ) {
+        // BackHandler 必须在 Dialog 内容里注册：放在 Dialog 外时返回键会被 Dialog 窗口的
+        // onBackPressedDispatcher 先消费，dismissOnBackPress=false 又让它吞掉事件，
+        // 导致设置/水印等弹层按返回键毫无反应（只能点 X 才能关）。
+        BackHandler(onBack = ::dismiss)
         val sheetBackdrop = rememberCanvasBackdrop {
             drawRect(Brush.verticalGradient(listOf(Color(0xFF1B1B20), Color(0xFF0A0A0D))))
             drawCircle(FanhuaAccent.copy(alpha = 0.13f), radius = size.width * 0.42f, center = Offset(size.width * 0.05f, size.height * 0.12f))
